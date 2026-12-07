@@ -4,7 +4,7 @@
 ## Group: NoxUI
 ## Notes: Clean and beautiful visual refreshes for Blizzard UI elements.
 ## Author: Nox
-## Version: 0.2.5.8
+## Version: 0.2.5.9
 ## Dependencies: NoxUI
 ## SavedVariables: NoxUIBlizzardSkinDB, NoxUIDragonRidingDB
 ## IconTexture: Interface\AddOns\NoxUI\media\eg-logo.tga
@@ -31,6 +31,7 @@ NoxUIApparenceBlizzard_WindowEngine.lua
 NoxUIApparenceBlizzard_GroupFinder.lua
 NoxUIApparenceBlizzard_WindowPacks.lua
 NoxUIApparenceBlizzard_MerchantBulkBuy.lua
+nui_marchand_quantite.lua
 # Retail only: the Mail card's Alt List beside Send Mail
 NoxUIApparenceBlizzard_MailAlts.lua
 # WoW Forever only: plain window treatment + stats sidebar for the character sheet

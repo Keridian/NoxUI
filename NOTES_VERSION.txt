@@ -1,3 +1,9 @@
+NoxUI 0.2.5.9
+
+Achats chez le marchand
+La fenêtre de quantité permet de saisir directement le nombre souhaité, dans les limites du vendeur et des lots proposés.
+
+
 NoxUI 0.2.5.8
 
 Conditions des profils

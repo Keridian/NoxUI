@@ -109,6 +109,9 @@ end
 --  deep-links via NavigateToElementSettings(module, page, section, preSelect, highlight).
 -------------------------------------------------------------------------------
 NoxUI._WHATSNEW_PATCHES = {
+    { version = "0.2.5.9", features = {
+            { title = "Achats chez le marchand", desc = "La fenêtre de quantité permet de saisir directement le nombre souhaité, dans les limites du vendeur et des lots proposés." },
+        } },
     { version = "0.2.5.8", features = {
             { title = "Conditions des profils", desc = "Une condition distingue les groupes de raid des instances de raid. Elle peut notamment être utilisée lors des donjons parcourus en raid et reste différée en combat." },
         } },
