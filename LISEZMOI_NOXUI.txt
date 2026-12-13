@@ -1,5 +1,5 @@
 NoxUI
-Version actuelle de NoxUI : 0.2.5.10
+Version actuelle de NoxUI : 0.2.5.11
 
 Base de travail issue de la version 0.2.5.10 fournie par le propriétaire du projet.
 Renommage automatique initial : validation fonctionnelle en jeu nécessaire.

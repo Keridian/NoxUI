@@ -109,6 +109,9 @@ end
 --  deep-links via NavigateToElementSettings(module, page, section, preSelect, highlight).
 -------------------------------------------------------------------------------
 NoxUI._WHATSNEW_PATCHES = {
+    { version = "0.2.5.11", features = {
+            { title = "Fabrication", desc = "La quantité choisie est préservée lorsque la fenêtre de métier actualise la recette, dans la limite des composants disponibles." },
+        } },
     { version = "0.2.5.10", features = {
             { title = "Carte du monde", desc = "La carte intégrée utilise OpenMap 0.8.18 pour WoW Forever. Les réglages NoxUI et l’accès à Forever Maps restent disponibles." },
         } },

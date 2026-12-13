@@ -1,3 +1,8 @@
+NoxUI 0.2.5.11
+
+Fabrication : conservation de la quantité choisie lors des actualisations de la fenêtre de métier, dans la limite des composants disponibles.
+Validation en jeu nécessaire.
+
 NoxUI 0.2.5.10
 
 Carte du monde

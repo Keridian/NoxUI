@@ -2,7 +2,7 @@
 ## Title: |cffB8C3CCNoxUI|r
 ## Notes: Shared framework for the NoxUI addon suite
 ## Author: Nox
-## Version: 0.2.5.10
+## Version: 0.2.5.11
 ## SavedVariables: NoxUIDB
 ## IconTexture: Interface\AddOns\NoxUI\media\eg-logo.tga
 
@@ -117,3 +117,4 @@ nui_specialisation_exceptions_liaisons.lua
 NoxUI_Conditions.lua
 
 nui_xp_quetes.lua
+nui_metiers_quantite.lua
