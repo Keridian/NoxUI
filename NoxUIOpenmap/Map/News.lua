@@ -193,7 +193,7 @@ local function Build()
 	frame:SetScale(fit)
 	-- (the map window's own frame, its title bar and X)
 	local top = Look:Window(frame, L["What's new in OpenMap"] .. "  |cff998866" .. ns.version .. "|r")
-	tinsert(UISpecialFrames, "OpenMapNews")
+	ns.CloseOnEscape("OpenMapNews")
 
 	-- along the top, as the quest log's count: how many versions, how many changes
 	local changes = 0
@@ -361,7 +361,7 @@ function mod.HeardVersion(version, client)
 	if a > x + 1 then return end                 -- (a jump that far: a mistake or made up)
 	if a > x or (a == x and (b > y or (b == y and c > z))) then
 		told = true
-		ns:Print(L["OpenMap %s is out (you have %s). Update through CurseForge."], version, ns.version)
+		ns:Print((GetLocale and GetLocale() == "frFR") and "Une nouvelle version d’OpenMap (%s) est disponible. La version intégrée à NoxUI est %s : vérifiez les mises à jour de NoxUI." or "OpenMap %s is available. NoxUI includes %s; check for a NoxUI update.", version, ns.version)
 	end
 end
 

@@ -9,6 +9,7 @@
 --------------------------------------------------------------------------------
 
 local _, ns = ...
+local function Gold(line) return ns.GoldKeys and ns.GoldKeys(line) or line end   -- (a tooltip's keys in gold: Panel.lua)
 local S = ns.MapStitch
 local mod = ns:GetModule("worldmap")
 local F = ns.MapFlights
@@ -98,13 +99,22 @@ local taxi = {}                 -- the flight in progress: from, to, start
 local LEARNED = { CURRENT = true, REACHABLE = true, UNREACHABLE = true }
 
 local function OnTaxiMap()
-	mod.char.flightsKnown = mod.char.flightsKnown or {}
-	local current
+	local learned = mod.char.flightsKnown or {}
+	local scanned, current = {}, nil
 	for i = 1, NumTaxiNodes() do
 		local name, kind = TaxiNodeName(i), TaxiNodeGetType(i)
-		if LEARNED[kind] then mod.char.flightsKnown[name] = true end
-		if kind == "CURRENT" then current = name end
+		if name and name ~= "" then
+			if LEARNED[kind] then
+				scanned[name] = true
+			elseif ns.Client == "Forever" and kind == "DISTANT" and scanned[name] == nil then
+				-- A learned slot takes precedence when multiple slots share a name.
+				scanned[name] = false
+			end
+			if kind == "CURRENT" then current = name end
+		end
 	end
+	for name, known in pairs(scanned) do learned[name] = known or nil end
+	mod.char.flightsKnown = learned
 	taxi.here = current
 	RefreshLook()
 end
@@ -283,9 +293,9 @@ local function NodeEnter(pin)
 			for _, path in ipairs(legs) do total = total + LegTime(path) end
 			GameTooltip:AddLine(ns.L["From %s: about %s"]:format(Short(F.nodes[selected][1]), Clock(total)), 1, 1, 1)
 		end
-		GameTooltip:AddLine(ns.L["Click: show the route"], 0.6, 0.6, 0.6)
+		GameTooltip:AddLine(Gold(ns.L["Click: show the route"]), 0.6, 0.6, 0.6)
 	else
-		GameTooltip:AddLine(ns.L["Click, then click another flight master: the route and its time"], 0.6, 0.6, 0.6)
+		GameTooltip:AddLine(Gold(ns.L["Click: pick it, then click another flight master for the route and its time"]), 0.6, 0.6, 0.6)
 	end
 	GameTooltip:Show()
 end

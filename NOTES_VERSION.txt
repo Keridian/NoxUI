@@ -1,3 +1,9 @@
+NoxUI 0.2.5.10
+
+Carte du monde
+La carte intégrée utilise OpenMap 0.8.18 pour WoW Forever. Les réglages NoxUI et l’accès à Forever Maps restent disponibles.
+
+
 NoxUI 0.2.5.9
 
 Achats chez le marchand

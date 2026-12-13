@@ -8,13 +8,15 @@
 --
 -- In the controller view (PadView.lua) Blizzard's map is under the view, unseen, and so are its pins:
 -- every quest is OpenMap's icon there, the zone Blizzard's map is on too (with "all quests" off, only
--- that zone's). A click there tracks the quest and zooms to it, but doesn't open Blizzard's quest
--- log: nothing of Blizzard's map or quest log is changed from OpenMap's code while that view is on.
--- The "!" of the quests you can start there are OpenMap's icons too: the zone Blizzard's map is on, its
--- quest lines' starts (C_QuestLine.GetAvailableQuestLines), as its own pins for them show.
+-- that zone's). A click on an icon, in either view, zooms to the quest and makes it the focused one if
+-- it's tracked: Blizzard's quest log and its list of tracked quests aren't changed from OpenMap's code (Click).
+-- The "!" of the quests you can start (C_QuestLine.GetAvailableQuestLines, as Blizzard's own pins for them
+-- show) are OpenMap's icons too, from every zone as the quests are: Blizzard shows them only on a zone's own
+-- map, so zoomed out to a continent there were none (#523). The zone Blizzard's map is on keeps its own.
 --------------------------------------------------------------------------------
 
 local _, ns = ...
+local function Gold(line) return ns.GoldKeys and ns.GoldKeys(line) or line end   -- (a tooltip's keys in gold: Panel.lua)
 local S = ns.MapStitch
 local mod = ns:GetModule("worldmap")
 local L = ns.L
@@ -22,10 +24,11 @@ local L = ns.L
 local function G(name) return _G[name] end
 
 mod.defaults.allQuests = true   -- the quests in your log from every zone (off: Blizzard's, the zone's own map only)
+mod.defaults.trackOnClick = false   -- a click on a quest's icon tracks the quest if it isn't tracked (Click, #645)
 
 local BADGE = { atlas = "UI-QuestPoi-QuestNumber", texture = "Interface\\GossipFrame\\ActiveQuestIcon", size = 22 }
-local IN_PROGRESS = { atlas = "Quest-In-Progress-Icon-yellow", texture = "Interface\\GossipFrame\\IncompleteQuestIcon" }
-local TURN_IN = { atlas = "UI-QuestPoi-QuestBangTurnIn", texture = "Interface\\GossipFrame\\ActiveQuestIcon" }
+local IN_PROGRESS = { atlas = "Quest-In-Progress-Icon-yellow", texture = "Interface\\GossipFrame\\IncompleteQuestIcon", size = 16 }
+local TURN_IN = { atlas = "UI-QuestIcon-TurnIn-Normal", texture = "Interface\\GossipFrame\\ActiveQuestIcon", size = 16 }
 local FOCUSED = { atlas = "UI-QuestPoi-QuestNumber-SuperTracked", texture = "Interface\\GossipFrame\\ActiveQuestIcon", size = 22 }
 local OFFER = { atlas = "QuestNormal", texture = "Interface\\GossipFrame\\AvailableQuestIcon", size = 22 }
 local SAME = 0.002              -- world (normalized): one quest's icons this close are one
@@ -38,6 +41,13 @@ local dirty = false             -- a refresh is wanted (Soon)
 local waiting = false           -- ... and on its timer
 local reading                   -- the zones being read: { list, at, found, seen, ids, ... } (RefreshQuests)
 local lastRead                  -- the last reading, for /openmap status: { zones, ms, frames, worst }
+
+-- Match the dimensions Blizzard uses for each layer of its quest pins. Dots and
+-- turn-in marks have different proportions, even when they share the same badge.
+local function SizeFromAtlas(region, look)
+	local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(look.atlas)
+	region:SetSize(info and info.width or look.size, info and info.height or look.size)
+end
 
 -- the controller view is the map now (Blizzard's under it, unseen)
 -- (and the own view in a fight, OwnView.lua: Blizzard's quest pins under it, unseen)
@@ -73,11 +83,10 @@ local function Enter(pin)
 			if text and not finished then GameTooltip:AddLine((_G.QUEST_DASH or "- ") .. text, 1, 1, 1, true) end
 		end
 	end
-	GameTooltip:AddLine((PadView() or (map and map.IsMaximized and map:IsMaximized())) and L["Click: track this quest and zoom to it"]
-		or L["Click: track this quest, zoom to it and show it in the quest log"], 0.6, 0.6, 0.6)
+	GameTooltip:AddLine(Gold(L["Click: zoom to this quest"]), 0.6, 0.6, 0.6)
 	GameTooltip:Show()
-	-- (the controller view: the quest's area, as Blizzard's map shows it for its own icons: PadView.lua)
-	if PadView() and mod.PadQuestArea then mod.PadQuestArea(q.id, q.map) end
+	-- (the quest's area, as Blizzard's map shows it for its own icons: PadView.lua)
+	if mod.PadQuestArea then mod.PadQuestArea(q.id, q.map) end
 end
 
 local function Leave()
@@ -85,23 +94,76 @@ local function Leave()
 	if mod.PadQuestArea then mod.PadQuestArea(nil) end
 end
 
--- The controller view: the focused (super-tracked) quest's icon in Blizzard's look for it (gold), and
--- its area shown while no other quest is hovered (PadView.lua), as Blizzard's map shows its own. (The
--- usual map has Blizzard's own icons and areas for this: left as it is)
+-- The focused (super-tracked) quest's icon in Blizzard's look for it (gold), and its area shown while
+-- no other quest is hovered (PadView.lua), as Blizzard's map shows its own
 local focusTint                 -- (a client without the gold atlas: the badge tinted gold instead)
 local drawn = {}                -- the quests' icons up now (Draw)
+local offered = {}              -- the "!" up now (Draw)
 local focusedPin                -- the one of them in the focused look (Focus)
+
+-- Keep the stitched pins ready. Blizzard changes its pins as the host changes, while the
+-- quest scan finishes later. Leave the host's pins to Blizzard in the same frame.
+-- (Blizzard's "!" pins: QuestOfferPinTemplate; StorylineQuestPinTemplate on a client with the older provider)
+local OFFER_TEMPLATES = { "QuestOfferPinTemplate", "StorylineQuestPinTemplate" }
+local Focus                     -- (below: UpdateOwnership has the focused area follow its icons)
+local function UpdateOwnership()
+	if not (drawn[1] or offered[1]) or not map:IsShown() then return end
+	local pad = PadView()
+	local zoneOnly = pad and mod.db.allQuests == false and map:GetMapID()
+	local host = not pad and mod.HostMap() or nil
+	local native, nativeOffers, continent, l, r, t, b
+	if host then
+		local info = C_Map.GetMapInfo(host)
+		continent = info and info.mapType == Enum.UIMapType.Continent
+		l, r, t, b = S.Rect(host)
+		native, nativeOffers = {}, {}
+		for pin in map:EnumeratePinsByTemplate("QuestPinTemplate") do
+			local id = pin.GetQuestID and pin:GetQuestID() or pin.questID   -- (a client whose pins lack the getter)
+			if id then native[id] = true end
+		end
+		if offered[1] then
+			for _, template in ipairs(OFFER_TEMPLATES) do
+				for pin in map:EnumeratePinsByTemplate(template) do
+					local id = pin.questID
+					if id then nativeOffers[id] = true end
+				end
+			end
+		end
+	end
+	for _, pin in ipairs(drawn) do
+		local q = pin.data
+		local inHost = l and pin.u >= l and pin.u <= r and pin.v >= t and pin.v <= b
+		local owned = host and (q.map == host or native[q.id] and (continent or inHost))
+		pin:SetShown(not owned and (not zoneOnly or q.map == zoneOnly))
+	end
+	-- the "!" likewise: the zone underneath's are Blizzard's, and one of its pins shows (a city's in it, say)
+	for _, pin in ipairs(offered) do
+		local q = pin.data
+		local inHost = l and pin.u >= l and pin.u <= r and pin.v >= t and pin.v <= b
+		local owned = host and (q.map == host or nativeOffers[q.id] and inHost)
+		pin:SetShown(not owned and (not zoneOnly or q.map == zoneOnly))
+	end
+	Focus()
+end
+
 -- one icon in a look: the badge, or the focused quest's gold one
 local function Style(pin, on)
 	local look = on and FOCUSED or BADGE
 	pin.look = look
+	SizeFromAtlas(pin, look)
 	S.Look(pin.Icon, look)
 	S.Look(pin.Highlight, look)
 	if on and focusTint then pin.Icon:SetVertexColor(1, 0.82, 0) else pin.Icon:SetVertexColor(1, 1, 1) end
 end
 
-local function Focus()
-	if not set or not PadView() then return end
+local function HostIsContinent()
+	local host = mod.HostMap and mod.HostMap()
+	local info = host and C_Map.GetMapInfo(host)
+	return info and info.mapType == Enum.UIMapType.Continent or false
+end
+
+function Focus()
+	if not set then return end
 	if focusTint == nil then
 		focusTint = not (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(FOCUSED.atlas))
 	end
@@ -117,7 +179,32 @@ local function Focus()
 		if found then Style(found, true) end
 		focusedPin = found
 	end
-	if mod.PadQuestFocus then mod.PadQuestFocus(found and tracked or nil, found and found.data.map or nil) end
+	-- (its area: in the controller view always; on the usual map only where Blizzard's map draws none for it,
+	-- that is where OpenMap's icon is the one up (UpdateOwnership), or on a continent, where Blizzard's has no area)
+	local area = found and (PadView() or found:IsShown() or HostIsContinent())
+	if mod.PadQuestFocus then mod.PadQuestFocus(area and tracked or nil, area and found.data.map or nil) end
+end
+
+-- for PadView.lua: where a quest's icon is (world, normalized) and the map it's from. Its icon up now (the
+-- one on `mapID`, the quest log's map for it, if it has one there), else read from that map, as the icons
+-- are; nil: no icon (as Blizzard's map shows none)
+function mod.QuestWorld(questID, mapID)
+	local other
+	for _, pin in ipairs(drawn) do
+		local q = pin.data
+		if q and q.id == questID then
+			if q.map == mapID then return pin.u, pin.v, q.map end
+			other = other or pin
+		end
+	end
+	if other then return other.u, other.v, other.data.map end
+	if not (mapID and S.Rect(mapID) and C_QuestLog.GetQuestsOnMap) then return end
+	for _, q in ipairs(C_QuestLog.GetQuestsOnMap(mapID) or NONE) do
+		if q.questID == questID and q.x and q.y then
+			local u, v = mod.ToWorld(mapID, q.x, q.y)
+			return u, v, mapID
+		end
+	end
 end
 
 -- a quest you can start: its name, and the quest line it begins (the game's own words)
@@ -130,36 +217,36 @@ local function EnterOffer(pin)
 	GameTooltip:Show()
 end
 
--- a click: the quest tracked (as Blizzard's own quest icons do), the view in on it, and on the windowed
--- map its details in the quest log beside it, opened if it was closed. Not full screen: Blizzard's
--- details call takes the map out of full screen into the windowed map with its log. Never in combat:
--- opening the log lays the window out again
+-- a click: the view in on the quest, and the quest the focused (super-tracked) one if it's tracked. It used
+-- to track the quest and open the quest log too (0.8.13, and deferred out of fights in this version's tests).
+-- Both ran Blizzard's code as OpenMap's, and what that code writes stays OpenMap's (#295, #426, #446; sato942's
+-- reading of Blizzard's Lua, PR #504):
+-- - C_QuestLog.AddQuestWatch sends QUEST_WATCH_LIST_CHANGED inside the call (a synchronous event): the
+--   objective tracker marks itself dirty from OpenMap's code, and its next updates are OpenMap's, in a fight
+--   or not (the "auras ... secret while tainted by OpenMap" errors, and a tracker that stops updating).
+-- - Opening the quest log (HandleUserActionOpenSidePanel) lays Blizzard's map window out from OpenMap's code:
+--   the kind of change that blocked Report AFK on the battleground map (#472); and the details it showed held
+--   a quest ID OpenMap's code set, which Share passed to a protected call (#426).
+-- SUPER_TRACKING_CHANGED isn't synchronous: Blizzard's code answers it as its own. A quest that isn't tracked
+-- is left so (Blizzard's own icons track before they super-track): it's tracked from the quest log.
+-- Unless "Highlight quest in log on click" is on (trackOnClick, off by default: #645): with an addon that
+-- tracks only the zone's quests, most icons are an untracked quest's, and their click did nothing but glide.
+-- The first point above is why it's an option: it brings that AddQuestWatch call back for those who ask for it.
 local ZOOM_TO = 6
 local function Click(pin)
 	local q = pin.data
 	if not q then return end
-	if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
-		if C_QuestLog.AddQuestWatch and not (C_QuestLog.GetQuestWatchType and C_QuestLog.GetQuestWatchType(q.id)) then
-			pcall(C_QuestLog.AddQuestWatch, q.id)
+	if C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID and C_QuestLog.GetQuestWatchType then
+		local tracked = C_QuestLog.GetQuestWatchType(q.id) ~= nil   -- (0 is a watch type, automatic: tracked)
+		if tracked or mod.db.trackOnClick then
+			ns.OutOfCombat("quest", function()
+				if not tracked then pcall(C_QuestLog.AddQuestWatch, q.id) end
+				pcall(C_SuperTrack.SetSuperTrackedQuestID, q.id)
+			end)
 		end
-		C_SuperTrack.SetSuperTrackedQuestID(q.id)
 	end
 	Focus()                                         -- (at once: the redraw the event asks for comes later)
 	if S.GlideToWorld then S.GlideToWorld(pin.u, pin.v, ZOOM_TO) end
-	-- (the controller view: Blizzard's quest log is left as it is, as a dungeon's map is: its details
-	-- would set the pad's buttons from OpenMap's code)
-	if PadView() then return end
-	-- (in combat with the gamepad's UI, Blizzard's quest details would set the pad's buttons from
-	-- OpenMap's code, which combat blocks: they wait, as a dungeon's map does)
-	if mod.PadWaits and mod.PadWaits() then return end
-	local log = map and map.QuestLog
-	local details = G("QuestMapFrame_ShowQuestDetails")
-	if not log or not details or (map.IsMaximized and map:IsMaximized()) then return end
-	if not log:IsShown() and not InCombatLockdown() and map.HandleUserActionOpenSidePanel then
-		map:HandleUserActionOpenSidePanel()
-		if map.SidePanelToggle and map.SidePanelToggle.Refresh then map.SidePanelToggle:Refresh() end
-	end
-	if log:IsShown() then details(q.id) end
 end
 
 -- the state mark over a pin's badge (made once: pins are pooled, and this set's are only ever quests)
@@ -168,30 +255,42 @@ local function Mark(pin, complete)
 		pin.questMark = pin:CreateTexture(nil, "OVERLAY")
 		pin.questMark:SetPoint("CENTER")
 	end
-	local m, size = pin.questMark, BADGE.size * 0.6
-	m:SetSize(size, size)
-	S.Look(m, complete and TURN_IN or IN_PROGRESS)
+	local m, look = pin.questMark, complete and TURN_IN or IN_PROGRESS
+	SizeFromAtlas(m, look)
+	S.Look(m, look)
 	m:Show()
 end
 
--- the controller view's "!": the quests you can start in the zone Blizzard's map is on (its quest
--- lines' pins, unseen under the view, show the same); not those in your log (drawn above), nor
--- another floor's, nor a hidden one
-local function Offers(ids)
-	local zone = map and map.GetMapID and map:GetMapID()
-	if not (offerSet and zone and S.Rect(zone) and C_QuestLine and C_QuestLine.GetAvailableQuestLines) then return end
-	S.SetPinSetOn(offerSet, true)
+-- one zone's "!" into the reading `r`: the quests you can start there (its quest lines' starts, as
+-- Blizzard's pins for them show on its own map); not another floor's, nor a hidden one. Only read, never
+-- asked for (C_QuestLine.RequestQuestLinesForMap is Blizzard's map's, for the zone it's on): a zone the
+-- game has none for has none here either. The zone underneath's are left to Blizzard (UpdateOwnership)
+local function ReadOffers(r, mapID)
 	local same = Enum.QuestLineFloorLocation and Enum.QuestLineFloorLocation.Same or 2
-	local seen = {}
-	for _, q in ipairs(C_QuestLine.GetAvailableQuestLines(zone) or NONE) do
+	for _, q in ipairs(C_QuestLine.GetAvailableQuestLines(mapID) or NONE) do
 		local id = q.questID
-		if id and q.x and q.y and not q.isHidden and not q.inProgress and not ids[id] and not seen[id]
+		if id and q.x and q.y and not q.isHidden and not q.inProgress
 			and (q.floorLocation == nil or q.floorLocation == same) then
-			seen[id] = true
-			local u, v = mod.ToWorld(zone, q.x, q.y)
-			local pin = S.AddPin(offerSet, u, v, OFFER, { id = id, name = q.questName, line = q.questLineName })
+			local u, v = mod.ToWorld(mapID, q.x, q.y)
+			local key = u and (id .. ":" .. math.floor(u / SAME) .. ":" .. math.floor(v / SAME))
+			if key and not r.offerSeen[key] then
+				r.offerSeen[key] = true
+				r.offers[#r.offers + 1] = { u, v, id, q.questName, q.questLineName, mapID }
+			end
+		end
+	end
+end
+
+-- the "!" read: not those in your log (their icons are drawn), nor one done since the game last said
+local function DrawOffers(r)
+	local done = C_QuestLog.IsQuestFlaggedCompleted
+	for _, o in ipairs(r.offers) do
+		local id = o[3]
+		if not r.ids[id] and not (done and done(id)) then
+			local pin = S.AddPin(offerSet, o[1], o[2], OFFER, { id = id, name = o[4], line = o[5], map = o[6] })
 			pin:SetScript("OnEnter", EnterOffer)
 			pin:SetScript("OnLeave", GameTooltip_Hide)
+			offered[#offered + 1] = pin
 		end
 	end
 end
@@ -205,43 +304,44 @@ end
 
 -- one zone's quests into the reading `r`
 local function ReadMap(r, mapID)
-	if mapID == r.host then return end
 	local have = G("HaveQuestData")
 	for _, q in ipairs(C_QuestLog.GetQuestsOnMap(mapID) or NONE) do
 		local id = q.questID
-		if id and q.x and q.y and not q.isMapIndicatorQuest and (not have or have(id))
-			and not (r.continent and id == r.tracked) then
+		if id and q.x and q.y and not q.isMapIndicatorQuest and (not have or have(id)) then
 			local u, v = mod.ToWorld(mapID, q.x, q.y)
 			local key = u and (id .. ":" .. math.floor(u / SAME) .. ":" .. math.floor(v / SAME))
-			local onHost = u and r.hostQuests[id] and r.hl and u >= r.hl and u <= r.hr and v >= r.ht and v <= r.hb
-			if key and not r.seen[key] and not onHost then
+			if key and not r.seen[key] then
 				r.seen[key] = true
 				r.ids[id] = true
 				r.found[#r.found + 1] = { u, v, id, C_QuestLog.IsComplete and C_QuestLog.IsComplete(id) or false, mapID }
 			end
 		end
 	end
+	if r.offers then ReadOffers(r, mapID) end
 end
 
 -- every zone read: the icons, all at once
 local function Draw(r)
 	if offerSet then
 		S.ClearPinSet(offerSet)
-		S.SetPinSetOn(offerSet, false)
+		S.SetPinSetOn(offerSet, r.offers ~= nil)
 	end
+	wipe(offered)
 	if focusedPin then Style(focusedPin, false) focusedPin = nil end   -- (its tint: AddPin keeps it)
 	S.ClearPinSet(set)
 	wipe(drawn)
 	for _, f in ipairs(r.found) do
 		local pin = S.AddPin(set, f[1], f[2], BADGE, { id = f[3], complete = f[4], map = f[5] })
+		SizeFromAtlas(pin, BADGE)
 		Mark(pin, f[4])
 		pin:SetScript("OnEnter", Enter)
 		pin:SetScript("OnLeave", Leave)
 		pin.OnClick = Click
 		drawn[#drawn + 1] = pin
 	end
+	if r.offers and offerSet then DrawOffers(r) end
+	UpdateOwnership()
 	Focus()
-	if r.pad then Offers(r.ids) end
 end
 
 local Soon
@@ -284,11 +384,28 @@ function mod.QuestsStatus()
 		lastRead.zones, lastRead.ms, lastRead.frames, lastRead.worst, reading and "; reading again now" or "")
 end
 
+-- for /openmap padview: where the controller view's quest icons stand (none up: which step stopped them)
+function mod.QuestsPadDiag()
+	local first = drawn[1]
+	local cell = first and first:GetParent()
+	return ("Quest icons: set %s, on %s, shown %s, visible %s; %d up%s; read %s%s; all quests %s, Quest Objectives %s, view %s."):format(
+		set and "made" or "not made", tostring(set and set.on), tostring(set and set.shownNow),
+		tostring(set and set.frame:IsVisible() or false), #drawn,
+		first and (" (the first: shown %s, visible %s, its cell %s, at %.3f, %.3f)"):format(tostring(first:IsShown()),
+			tostring(first:IsVisible()), tostring(cell and cell:IsShown()), first.u or -1, first.v or -1) or "",
+		lastRead and (lastRead.zones .. " zones") or "not yet", reading and ", reading now" or "",
+		tostring(mod.db.allQuests ~= false), tostring(not (GetCVarBool and not GetCVarBool("questPOI"))),
+		tostring(PadView() and true or false))
+end
+
 function mod:RefreshQuests()
 	dirty = false
 	reading = nil                                   -- (one under way was for how things were)
 	reader:Hide()
-	if not set and S.IsBuilt() then set = S.PinSet("quests", 1, 5) end   -- (built as the map first opens)
+	if not set and S.IsBuilt() then
+		set = S.PinSet("quests", 1, 5)
+		set.iconScale = 1                       -- (match Blizzard's badges when the host changes)
+	end
 	if not set then return end
 	if not offerSet and S.IsBuilt() then offerSet = S.PinSet("questoffers", 1, 4) end   -- (under the quests' icons)
 	-- (and as Blizzard's own quests: not with the map's Quest Objectives off, its questPOI)
@@ -302,6 +419,7 @@ function mod:RefreshQuests()
 			S.ClearPinSet(offerSet)
 			S.SetPinSetOn(offerSet, false)
 		end
+		wipe(offered)
 		if focusedPin then Style(focusedPin, false) focusedPin = nil end
 		S.ClearPinSet(set)
 		wipe(drawn)
@@ -315,21 +433,12 @@ function mod:RefreshQuests()
 		local zone = map and map.GetMapID and map:GetMapID()
 		list = zone and S.Rect(zone) and { zone } or NONE
 	end
-	-- the map underneath: Blizzard draws its quests (a continent, only the super-tracked one). Not under the
-	-- controller view, nor the own view in a fight: its pins are there unseen, so its quests are OpenMap's too
-	local host = not pad and mod.HostMap() or nil
-	local hostInfo = host and C_Map.GetMapInfo(host)
-	local continent = hostInfo and hostInfo.mapType == Enum.UIMapType.Continent
-	local tracked = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and C_SuperTrack.GetSuperTrackedQuestID()
-	local hostQuests = {}
-	if host and not continent then
-		for _, q in ipairs(C_QuestLog.GetQuestsOnMap(host) or NONE) do hostQuests[q.questID] = true end
-	end
-	local hl, hr, ht, hb
-	if host then hl, hr, ht, hb = S.Rect(host) end
+	UpdateOwnership()
 	-- (the zones read over the next frames, the icons put up once all are in: the reader, above)
-	reading = { list = list, at = 1, found = {}, seen = {}, ids = {}, pad = pad, host = host, hostQuests = hostQuests,
-		continent = continent, tracked = tracked, hl = hl, hr = hr, ht = ht, hb = hb, ms = 0, frames = 0, worst = 0 }
+	-- (the "!" with them, where the game has the quest line API)
+	local offers = offerSet and C_QuestLine and C_QuestLine.GetAvailableQuestLines and {} or nil
+	reading = { list = list, at = 1, found = {}, seen = {}, ids = {}, ms = 0, frames = 0, worst = 0,
+		offers = offers, offerSeen = {} }
 	reader:Show()
 end
 
@@ -356,8 +465,12 @@ function mod:SetupQuests(worldMap)
 		if event == "CVAR_UPDATE" and cvar ~= "questPOI" then return end
 		if map:IsShown() then Soon() end
 	end)
-	hooksecurefunc(map, "OnMapChanged", Soon)
-	map:HookScript("OnShow", Soon)
+	local function MapChanged()
+		UpdateOwnership()
+		Soon()
+	end
+	hooksecurefunc(map, "OnMapChanged", MapChanged)
+	map:HookScript("OnShow", MapChanged)
 	-- (closed while its zones were being read: left there, and read as the map next opens)
 	map:HookScript("OnHide", function()
 		if reading then

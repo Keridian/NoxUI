@@ -17,11 +17,11 @@
 ## AddonCompartmentFunc: OpenMap_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: OpenMap_OnAddonCompartmentEnter
 ## AddonCompartmentFuncOnLeave: OpenMap_OnAddonCompartmentLeave
-## Version: 0.2.5.9
-## X-Upstream-Version: v0.8.13
+## Version: 0.2.5.10
+## X-Upstream-Version: v0.8.18
 ## SavedVariables: OpenMapDB
 ## SavedVariablesPerCharacter: OpenMapCharDB
-## OptionalDeps: Questie, Leatrix_Maps, BetterMaps, HighFidelityWorldMap, HiddenMaps, Mapster, Magnify, ForeverMaps
+## OptionalDeps: Questie, QuestieDB, Leatrix_Maps, BetterMaps, HighFidelityWorldMap, HiddenMaps, Mapster, Magnify, ForeverMaps
 ## Category: Map
 ## X-Category: Map
 ## X-License: MIT (code); map art is Blizzard's
@@ -55,6 +55,7 @@ Data\Forever\DungeonMaps.lua
 Data\Forever\DungeonDrawn.lua
 Data\Forever\DungeonMinimap.lua
 Data\Forever\DungeonBosses.lua
+Data\Forever\Battlegrounds.lua
 Data\Forever\Grade.lua
 Data\Forever\Levels.lua
 Data\Forever\Fishing.lua
@@ -63,6 +64,7 @@ Data\Forever\Minimap.lua
 Data\Forever\MinimapLOD.lua
 Data\Forever\Caves.lua
 Data\Forever\CaveMinimap.lua
+Data\Forever\CaveTerrain.lua
 Data\Forever\Gaps.lua
 Data\Forever\Tiles.lua
 Data\Forever\GapFills.lua
@@ -71,6 +73,7 @@ Data\Forever\Tones.lua
 Data\Forever\ArtEdits.lua
 Data\Forever\Labels.lua
 Data\Forever\Banners.lua
+Data\Forever\Letters.lua
 Data\Forever\ZoneArt.lua
 Data\Forever\Fog.lua
 Data\Forever\Chart.lua
@@ -81,6 +84,7 @@ Data\Forever\Changelog.lua
 Map\Stitch.lua
 Map\Chart.lua
 Map\WorldMap.lua
+Map\Declutter.lua
 Map\Close.lua
 Map\Extras.lua
 Map\Flights.lua
@@ -90,6 +94,7 @@ Map\Townsfolk.lua
 Map\Quests.lua
 Map\DungeonJournal.lua
 Map\Dungeons.lua
+Map\Battlegrounds.lua
 Map\Paint.lua
 Map\Sketch.lua
 Map\Debug.lua
@@ -111,6 +116,8 @@ Map\Welcome.lua
 
 # For other addons (docs/api.md)
 API.lua
+Map\QuestieDB.lua
 
 Init.lua
+
 Compat\NoxUI_ForeverMaps.lua

@@ -48,6 +48,10 @@ end
 -- Blizzard's icons for the menu (an atlas this client lacks falls back to the texture: S.Look).
 -- Returns whether it's a square spell icon (framed like an action button) or a map symbol.
 local function Icon(name) return { texture = "Interface\\Icons\\" .. name, icon = true } end
+-- Find me's icon: the crosshair, or your own arrow (the minimap's) while Follow mode is on
+local FIND_ICON = Icon("Ability_Hunter_SniperShot")   -- (a crosshair)
+local FOLLOW_ICON = { texture = "Interface\\Minimap\\MinimapArrow", scale = 1.25 }   -- (turned as you face: FindMeTurn)
+local function FindMeIcon() return mod.FollowHere and mod.FollowHere() and FOLLOW_ICON or FIND_ICON end
 local function SetIcon(tex, look)
 	S.Look(tex, look)
 	local atlas = look.atlas and (not C_Texture or not C_Texture.GetAtlasInfo or C_Texture.GetAtlasInfo(look.atlas))
@@ -56,7 +60,11 @@ local function SetIcon(tex, look)
 	return square and true or false
 end
 -- OpenMap's own icon (tools/icon/build.py), framed and trimmed as a spell icon is
-local OPENMAP_ICON = { texture = "Interface\\AddOns\\NoxUIOpenmap\\Media\\Textures\\OpenMapIcon", icon = true }
+local OPENMAP_ICON = { texture = ns.Media.path .. "Textures\\OpenMapIcon", icon = true }
+-- the map's terrain view (Blizzard's own icon, as the Minimap detail setting uses)
+local TERRAIN_ICON = Icon("Spell_Nature_FarSight")
+-- ... offered where the imagery has its smaller copies to reach the whole-world view (WoW Forever's)
+local TERRAIN = ns.MapMinimapLOD and true or false
 
 -- Blizzard's action-button frame round `tex` (`size` square): this client's, with its rounded
 -- mask on the icon, else the classic slot's
@@ -97,9 +105,20 @@ end
 local function ShowIcon(icon, look)
 	local square = SetIcon(icon, look)
 	icon.square = square                        -- (a square picture fills a tab's face: FaceSideTab)
-	local s = square and icon.size or math.floor(icon.size * 0.78 + 0.5)
+	local s = square and icon.size or math.floor(icon.size * (look.scale or 0.78) + 0.5)   -- (look.scale: a picture's own size)
 	icon:SetSize(s, s)
 end
+
+-- a tooltip line's keys in gold, the text before its colon ("Shift-right-click: take it off the map")
+local function GoldKeys(line)
+	local key, rest = line:match("^(.-)([:：].*)$")
+	if not key or key == "" then return line end
+	return "|cffffd100" .. key .. "|r" .. rest
+end
+ns.GoldKeys = GoldKeys   -- (the map pins' tooltips too: Pins.lua, Nav.lua)
+
+-- a button's right-click line, for its tooltip: "Right-click: <what it does>", the key in gold (API.lua)
+function mod.RightClickTip(text) return GoldKeys(L["Right-click: %s"]:format(text)) end
 
 local function Tip(owner, anchor, title, ...)
 	GameTooltip:SetOwner(owner, anchor)
@@ -149,9 +168,16 @@ end
 -- right = true (it takes right-clicks itself), grey = fn (optional: its icon greyed, as a setting's off) }
 local function Actions()
 	local list = {
-		{ L["Find me"], id = "find", icon = Icon("Ability_Hunter_SniperShot"),   -- (a crosshair)
+		{ L["Find me"], id = "find", icon = FindMeIcon(),   -- (a crosshair; your arrow in Follow mode)
 			 tip = L["Glide to where you are. Middle-click the map to center on you at the current zoom."],
-			run = function() mod:FindMe() end },
+			run = function(button)   -- (right-click: Follow mode on or off, WorldMap.lua)
+				if button ~= "RightButton" then return mod:FindMe() end
+				if not (mod.FollowInDungeon and mod.FollowInDungeon()) then mod:ToggleFollow() end
+			end, right = true,
+			lit = function() return mod.Following and mod.Following() or false end,   -- (lit while the map follows you)
+			rightTip = function()   -- (a grey line under its tip; none in a dungeon)
+				if not (mod.FollowInDungeon and mod.FollowInDungeon()) then return mod.RightClickTip(L["toggle follow mode"]) end
+			end },
 		{ L["Drop a pin"], id = "pin", icon = { atlas = "Waypoint-MapPin-Tracked", texture = "Interface\\Icons\\INV_Misc_Map_01" },
 			tip = L["Click, then click the map to add a map pin, with a note if you like (Ctrl-click the map does it any time). Right-click: stop following the waypoint."],
 			run = function(button)
@@ -174,6 +200,10 @@ local function Actions()
 			tip = L["Draw on the map in ink: lines, arrows, rings and raid marks, kept for you. A map pin's card can draw on that pin."],
 			run = function() if mod.ToggleSketch then mod:ToggleSketch() end end, lit = function() return mod.IsSketching and mod:IsSketching() end },
 	}
+	if ns.Client == "Forever" then
+		table.insert(list, 2, { L["Hearthstone"], id = "hearthstone", icon = Icon("INV_Misc_Rune_01"),
+			tip = mod.HearthstoneTip, run = function() mod:FindHearthstone() end })
+	end
 	if map and map.HandleUserActionToggleSidePanel then
 		list[#list + 1] = { L["Quest log"], id = "questlog", icon = Icon("INV_Misc_Book_08"),
 			tip = L["Show or hide the quest log beside the map, for more room for the map."],
@@ -229,6 +259,10 @@ local function Rows()
 	}
 	if mod.defaults.allQuests ~= nil then        -- (Quests.lua: WoW Forever's toc loads it, retail's doesn't)
 		rows[#rows + 1] = optRow(L["Quests from every zone"], "allQuests", { atlas = "UI-QuestPoi-QuestNumber", texture = "Interface\\GossipFrame\\ActiveQuestIcon" })
+		-- (in the menu too, not only in Options: it's where a player looked for it first, #646)
+		rows[#rows + 1] = optRow(L["Highlight quest in log on click"], "trackOnClick",
+			{ atlas = "UI-QuestPoi-QuestNumber", texture = "Interface\\GossipFrame\\ActiveQuestIcon",   -- (a quest's icon as the map has it)
+				over = { atlas = "Quest-In-Progress-Icon-yellow", texture = "Interface\\GossipFrame\\IncompleteQuestIcon" } })
 	end
 	-- Questie's quest icons: its own "Enable Map Icons" setting, switched as its options do
 	if questie then
@@ -250,6 +284,10 @@ local function Rows()
 	rows[#rows + 1] = { L["Dungeons"] }
 	rows[#rows + 1] = row(L["Dungeon maps"], "dungeonMaps", Icon("INV_Misc_Map_01"), mod.DungeonMapsOn, mod.SetDungeonMaps)
 	rows[#rows + 1] = optRow(L["Dungeon maps inside dungeons"], "dungeonInside", Icon("INV_Misc_Key_13"))
+	if mod.SetBattlegroundMaps then             -- (Battlegrounds.lua: WoW Forever's toc loads it, retail's doesn't)
+		rows[#rows + 1] = row(L["Battleground maps"], "bgMaps", Icon("INV_BannerPVP_02"),
+			function() return db.bgMaps ~= false end, mod.SetBattlegroundMaps)
+	end
 	rows[#rows + 1] = optRow(L["Level ranges"], "dungeonLevels", Icon("Spell_ChargePositive"))
 	rows[#rows + 1] = optRow(L["Dungeon bosses"], "dungeonBosses", Icon("INV_Misc_Bone_ElfSkull_01"))
 	-- (with Questie, Dungeon Journal or NeedRoll: where they come from is in Options)
@@ -271,19 +309,37 @@ local function Rows()
 	local kinds = {}
 	for _, k in ipairs(mod.TOWNSFOLK or {}) do kinds[k.key] = k end
 	local function folk(label, key)
-		return row(label, "townsfolk." .. key, kinds[key] and kinds[key].look or Icon("INV_Misc_QuestionMark"),
+		return row(label, "townsfolk." .. key, kinds[key] and mod.TownsfolkLook(kinds[key]) or Icon("INV_Misc_QuestionMark"),
 			function() return db.townsfolk[key] end, function(v) db.townsfolk[key] = v mod:RefreshTownsfolk() end)
 	end
 	if folkDB and client.townsfolk ~= false then
+		local profHead
 		for _, k in ipairs(mod.TOWNSFOLK or {}) do
+			if k.prof and not profHead then
+				profHead = true
+				rows[#rows + 1] = { L["Profession trainers"] }
+			end
 			if not k.rare and k.key ~= "spirit" then rows[#rows + 1] = folk(k.name, k.key) end
 		end
 		rows[#rows + 1] = folk(L["Spirit healers"], "spirit")
 		rows[#rows + 1] = folk(L["Rare mobs"], "rare")
+		-- (off: the classic trainer icons; on: each profession's own, your class's, a beast for pet trainers)
+		rows[#rows + 1] = row(L["Modern trainer icons"], "modernTrainers", kinds.prof_alchemy and kinds.prof_alchemy.modern or Icon("Trade_Alchemy"),
+			function() return db.modernTrainers end,
+			function(v) db.modernTrainers = v and true or false mod:RefreshTownsfolk() if ns.NotifyOptions then ns.NotifyOptions() end end)
 	end
 	-- the look
 	-- (darkened or hidden; neither ticked: shown as they are. Darkened takes the colour-matched zones' land
 	-- masks, which retail's data has none of: hidden only, there)
+	-- icons over one another (Declutter.lua): kept apart by hiding the less important, or moving them
+	-- beside each other first
+	rows[#rows + 1] = { L["Overlapping icons"] }
+	rows[#rows + 1] = row(L["Townsfolk icons never cover another icon"], "declutter", Icon("Ability_Hunter_Pathfinding"),
+		function() return db.declutter ~= "off" end,
+		function(v) db.declutter = v and "hide" or "off" if S.Declutter then S.Declutter() end end)
+	rows[#rows + 1] = row(L["Move them beside it instead of hiding them"], "declutterMove", Icon("Ability_Rogue_Sprint"),
+		function() return db.declutter == "move" end,
+		function(v) db.declutter = v and "move" or "hide" if S.Declutter then S.Declutter() end end)
 	rows[#rows + 1] = { L["Unexplored areas"], tab = "look" }
 	for _, mode in ipairs({ { "dim", L["Darken unexplored areas"], "Spell_Shadow_Twilight" }, { "hide", L["Hide unexplored areas"], "Ability_Vanish" } }) do
 		if mode[1] ~= "dim" or ns.MapGrade then   -- (darkening needs its zones' land masks: not retail's)
@@ -312,6 +368,16 @@ local function Rows()
 			mod:Refresh()
 			if ns.NotifyOptions then ns.NotifyOptions() end
 		end)
+	if TERRAIN then
+		rows[#rows + 1] = row(L["Terrain view from the whole world"], "terrainAll", TERRAIN_ICON,
+			function() return db.terrainAll end,
+			function(v)
+				db.terrainAll = v
+				if v then db.terrainView = true end
+				mod:Refresh()
+				if ns.NotifyOptions then ns.NotifyOptions() end
+			end)
+	end
 	rows[#rows + 1] = row(L["Minimap button"], "minimapButton", OPENMAP_ICON, function() return db.minimapButton end,
 		function(v)
 			db.minimapButton = v
@@ -328,9 +394,21 @@ local function Rows()
 	end
 	fromOptions(L["Full-screen map fills the width"], "fullWidth", Icon("INV_Misc_Map_01"))
 	fromOptions(L["Chat over the full-screen map"], "chatOverMap", Icon("INV_Letter_15"))
+	fromOptions(L["Lock the map window"], "lockWindow", Icon("INV_Misc_Map_01"))
+	fromOptions(L["Find a place on the title bar"], "titleSearch", Icon("INV_Misc_Spyglass_02"))
 	-- (here too, not only in Options: a player thought it gone)
 	fromOptions(L["OpenMap's map with the Gamepad UI (test)"], "padView", Icon("INV_Misc_Map_01"))
 	rows[#rows + 1] = { L["Up close"] }
+	if TERRAIN then
+		rows[#rows + 1] = row(L["Terrain view"], nil, TERRAIN_ICON,
+			function() return db.terrainView end,
+			function(v)
+				db.terrainView = v
+				if not v then db.terrainAll = false end
+				mod:Refresh()
+				if ns.NotifyOptions then ns.NotifyOptions() end
+			end)
+	end
 	rows[#rows + 1] = optRow(L["Minimap detail"], "minimap", Icon("Spell_Nature_FarSight"))
 	rows[#rows + 1] = optRow(L["Minimap detail in major cities"], "cityMinimap", Icon("Spell_Arcane_TeleportStormWind"))
 	if ns.MapGaps then                           -- (a client with gaps between its zones)
@@ -342,7 +420,13 @@ local function Rows()
 	rows[#rows + 1] = { L["Moving about"], tab = "more" }
 	rows[#rows + 1] = optRow(L["Load the zone in view"], "autoSwitch", Icon("Ability_Hunter_Pathfinding"))
 	fromOptions(L["Ctrl-click drops a pin"], "ctrlClickPin", Icon("INV_Misc_Map_01"))
+	fromOptions(L["Use the game's own map pin"], "gamePin", Icon("INV_Misc_Map_01"))
 	fromOptions(L["Follow new pins"], "pinsFollowNew", Icon("INV_Misc_Map_01"))
+	if _G.TomTom and TomTom.AddWaypoint then      -- (#444: only with TomTom on)
+		fromOptions(L["TomTom waypoint too"], "tomtom", Icon("INV_Misc_Map_01"))
+	end
+	-- (the game's waypoint arrow's distance in meters, Nav.lua: here, as OpenMap's settings open on this menu)
+	fromOptions(L["Waypoint distance in meters"], "waypointMeters", Icon("INV_Misc_Map_01"))
 	rows[#rows + 1] = { L["Reopen map (choose one)"] }
 	for _, choice in ipairs({ { "player", L["Center on player"] }, { "zoom", L["Center on player, keep zoom"] }, { "inzone", L["Center on your zone"] }, { "always", L["Always remember"] },
 		{ "visible", L["Remember while visible"] } }) do
@@ -404,13 +488,18 @@ end
 --------------------------------------------------------------------------------
 
 local function SetLit(b, state)
+	local e = b.entry
+	-- (another addon's switch can light and grey its button apart from its state: litOf, greyOf, API.lua)
+	local lit = state == "on"
+	if e and e.litOf then lit = e.litOf() end
 	if b.boxed then
-		local c = state == "on" and LIT or BRONZE
+		local c = lit and LIT or BRONZE
 		b:SetBackdropBorderColor(c[1], c[2], c[3], 1)
 	end
-	b.glow:SetShown(state == "on")
+	b.glow:SetShown(lit)
 	-- (an action can be greyed and lit at once: the Pins list open while your pins are hidden)
-	local grey = state == "off" or (b.entry and b.entry.grey and b.entry.grey()) or false
+	local grey = state == "off" or (e and e.grey and e.grey()) or false
+	if e and e.greyOf then grey = e.greyOf() end
 	b.icon:SetDesaturated(grey)
 	b.icon:SetAlpha(grey and 0.55 or 1)
 end
@@ -550,12 +639,11 @@ local function PlaceToggle()
 	toggle:SetPoint("BOTTOMLEFT", sc, "BOTTOMLEFT", x, BAR_Y)
 end
 
--- the room left for favourites: rightward to the coordinates in the bottom-right corner (Extras.lua),
--- or the map's right edge
+-- Leave the coordinates and quest toggle at the other end of the bottom edge.
 local function Room()
 	local sr, fl = sc:GetRight(), favBar:GetLeft()
 	if not (sr and fl) then return math.huge end   -- (not laid out yet: the next refresh trims it)
-	local limit = (mod.CoordsLeft and mod.CoordsLeft()) or sr
+	local limit = (mod.BottomControlsLeft and mod.BottomControlsLeft(true)) or sr
 	return limit - 8 - fl
 end
 
@@ -566,6 +654,8 @@ local RefreshFavorites, RefreshRail
 local function FavClick(self, button)
 	if button == "RightButton" and IsShiftKeyDown() then
 		SetFavorite(self.entry.id, false)
+	elseif button == "RightButton" and self.entry.onRight then   -- (another addon's switch: its own right-click, API.lua)
+		self.entry.onRight()
 	elseif button == "RightButton" and not self.entry.right then
 		return
 	elseif self.entry.run then
@@ -577,12 +667,18 @@ local function FavClick(self, button)
 	if menu and menu:IsShown() then Fill() end
 end
 
+local function ActionTip(entry)
+	if type(entry.tip) == "function" then return { entry.tip() } end
+	return { entry.tip }
+end
+
 local function FavEnter(self)
 	local e2 = self.entry
 	local state = State(e2)
-	local off = L["Shift-right-click: take it off the map"]
+	local off = GoldKeys(L["Shift-right-click: take it off the map"])
 	Tip(self, self.tipAnchor or "ANCHOR_TOP", e2[1],
-		e2.run and { e2.tip } or { state == "on" and L["On: click to turn it off"] or L["Off: click to turn it on"] },
+		e2.run and ActionTip(e2) or { state == "on" and L["On: click to turn it off"] or L["Off: click to turn it on"] },
+		e2.rightTip and e2.rightTip() and { e2.rightTip(), 0.6, 0.6, 0.6 },
 		{ off .. " " .. L["(the stars in the OpenMap menu put buttons here)"], 0.6, 0.6, 0.6 })
 end
 
@@ -602,7 +698,6 @@ local RAIL_MAIN = { 40, 42 }    -- the OpenMap tab: out from the edge, along it 
 local RAIL_FAV = { 32, 34 }     -- a favourite's
 local RAIL_GAP, RAIL_ARROW = 3, 16
 local RAIL_END = 44             -- kept clear at each end of an edge (the quest log button, the coordinates)
-local RAIL_QUEST_ROOM = 40      -- right side: room below the tabs for the windowed quest log toggle
 local RAIL_DEFAULT = { edge = "right", at = 0 }   -- (low on the right, past the end kept clear)
 local DUNGEON_TABS = 2 * 42 + 3 -- a dungeon map's two tabs, along the right edge
 local VERTICAL = { left = true, right = true }
@@ -704,7 +799,7 @@ local function BuildRail()
 	rail.main:SetScript("OnDragStop", EndDrag)
 	rail.main:SetScript("OnEnter", function(self)
 		Tip(self, self.tipAnchor or "ANCHOR_LEFT", "OpenMap", { L["Search, find me, map pins, the quest log, report a problem, options, and what the map shows."] },
-			{ L["Drag it anywhere round the map's edge."], 0.6, 0.6, 0.6 })
+			{ GoldKeys(L["Drag: move it anywhere round the map's edge"]), 0.6, 0.6, 0.6 })
 	end)
 	rail.main:SetScript("OnLeave", GameTooltip_Hide)
 	-- the arrow: the way the favourites go to unfold them, back toward the OpenMap tab to fold them
@@ -741,13 +836,20 @@ RefreshRail = function()
 	-- the OpenMap tab where it was put, kept off the edge's ends; the favourites the way along it
 	-- there's more room (on the right edge, less a dungeon map's tabs while they show)
 	local half = RAIL_MAIN[2] / 2
-	-- Move the entire tab stack up when the quest toggle sits beneath it.
-	-- Other edges and the fullscreen layout keep their existing positions.
-	local questRoom = (edge == "right" and map.IsMaximized and not map:IsMaximized() and mod.MoveAnyOn and mod.MoveAnyOn()) and RAIL_QUEST_ROOM or 0
-	local s0 = math.max(RAIL_END + questRoom + half, math.min(len - RAIL_END - half, (pos.at or 0) * len))
-	local dir = (len - s0 >= s0) and 1 or -1
+	local start, finish = RAIL_END, len - RAIL_END
+	if edge == "bottom" and mod.BottomControlsLeft then
+		local left, limit = sc:GetLeft(), mod.BottomControlsLeft()
+		if left and limit then
+			finish = math.min(finish, limit - left - 6)
+			-- Give the main tab the end margin if the controls leave very little room.
+			start = math.min(start, math.max(0, finish - RAIL_MAIN[2]))
+		end
+	end
+	local s0 = math.max(start + half, math.min(finish - half, (pos.at or 0) * len))
+	local before, after = s0 - start, finish - s0
+	local dir = (after >= before) and 1 or -1
 	local reserve = (edge == "right" and mod.DungeonTabsShown and mod.DungeonTabsShown()) and (DUNGEON_TABS + 12) or 0
-	local reach = (dir > 0 and (len - s0) or s0) - RAIL_END - reserve
+	local reach = math.max(before, after) - reserve
 	SizeFor(rail.main, edge, RAIL_MAIN)
 	OnEdge(rail.main, edge, s0)
 	local at = half                             -- (from the OpenMap tab's middle to the stack's far end)
@@ -755,8 +857,9 @@ RefreshRail = function()
 		OnEdge(f, edge, s0 + dir * (at + RAIL_GAP + along / 2))
 		at = at + RAIL_GAP + along
 	end
-	rail.arrow:SetShown(#list > 0)
-	if #list > 0 then
+	local showArrow = #list > 0 and (edge ~= "bottom" or at + RAIL_GAP + RAIL_ARROW <= reach)
+	rail.arrow:SetShown(showArrow)
+	if showArrow then
 		SizeFor(rail.arrow, edge, { RAIL_FAV[1], RAIL_ARROW })
 		Next(rail.arrow, RAIL_ARROW)
 	end
@@ -856,9 +959,13 @@ RefreshFavorites = function()
 	local open = mod.db.trayOpen or n == 0
 	trayArrow:SetShown(n > 0)
 	trayArrow.icon:SetTexture(open and "Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up" or "Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up")
-	favBar:ClearAllPoints()
-	favBar:SetPoint("BOTTOMLEFT", n > 0 and trayArrow or toggle, "BOTTOMRIGHT", n > 0 and 6 or 10, n > 0 and 0 or 3)
 	favBar:SetShown(open)
+end
+
+function mod.RefreshBottomFavorites(cursorOnly)
+	if not map or not map:IsShown() then return end
+	if mod.db.tabRail and (cursorOnly or RailPos().edge ~= "bottom") then return end
+	RefreshFavorites()
 end
 
 --------------------------------------------------------------------------------
@@ -868,6 +975,7 @@ end
 RefreshTiles = function()
 	if not tiles then return end
 	for _, t in ipairs(tiles) do
+		if t.entry.id == "find" then ShowIcon(t.icon, FindMeIcon()) end   -- (Follow mode on or off)
 		SetLit(t, State(t.entry))
 		SetStar(t.star, t.entry.id)
 		if t.entry.id == "pin" then t.label:SetText(mod.PinMode() and L["Click the map..."] or t.entry[1]) end
@@ -966,7 +1074,7 @@ Fill = function()
 	checks.boxes = checks.boxes or {}
 	for _, it in ipairs(checks.heads) do it:Hide() it.rule:Hide() end
 	-- (a row's icon, frame and label are the list's, not its box's: hidden with it, or another tab's show through)
-	for _, it in ipairs(checks.boxes) do it:Hide() it.hit:Hide() it.star:Hide() it.icon:Hide() it.border:Hide() it.label:Hide() it.note:Hide() end
+	for _, it in ipairs(checks.boxes) do it:Hide() it.hit:Hide() it.star:Hide() it.icon:Hide() it.over:Hide() it.border:Hide() it.label:Hide() it.note:Hide() end
 	local nh, nb, tallest = 0, 0, 0
 	for col = 1, 2 do
 		local y = 0
@@ -1000,6 +1108,10 @@ Fill = function()
 					it.icon:SetSize(16, 16)
 					it.icon:SetPoint("LEFT", it, "RIGHT", 4, 0)
 					it.border = IconBorder(checks, it.icon, 16)   -- (spell icons only: map symbols go bare)
+					-- (a mark over the icon, for a look with one: a quest's badge with its dots, as on the map)
+					it.over = checks:CreateTexture(nil, "OVERLAY")
+					it.over:SetSize(12, 12)
+					it.over:SetPoint("CENTER", it.icon)
 					it.label = checks:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 					it.label:SetPoint("TOPLEFT", it.icon, "TOPRIGHT", 6, 2)
 					if it.label.SetWordWrap then it.label:SetWordWrap(true) end
@@ -1021,6 +1133,9 @@ Fill = function()
 				it:SetPoint("TOPLEFT", x0, y - 1)
 				it.border:SetShown(SetIcon(it.icon, row.icon or Icon("INV_Misc_QuestionMark")))
 				it.icon:Show()
+				local over = row.icon and row.icon.over
+				if over then S.Look(it.over, over) end
+				it.over:SetShown(over ~= nil)
 				it.label:SetWidth(math.max(60, COL - 72))
 				it.label:SetText(row[1])
 				it.label:Show()
@@ -1259,6 +1374,8 @@ end
 function mod:SetupPanel(worldMap)
 	map, sc = worldMap, worldMap.ScrollContainer
 	local level = math.min(sc:GetFrameLevel() + 9300, 9950)
+	-- (Find me's arrow turned as you face, while the map's shown: mod.TurnFindMe)
+	CreateFrame("Frame", nil, map):SetScript("OnUpdate", function() mod.TurnFindMe() end)
 
 	-- the OpenMap button, its icon alone, in the bottom-left corner: placed again whenever
 	-- Blizzard refreshes its overlay buttons
@@ -1316,7 +1433,7 @@ function mod:SetupPanel(worldMap)
 	local border = map.BorderFrame
 	if border and border.SetPortraitToAsset and not PadView() then
 		local function Portrait()
-			border:SetPortraitToAsset(mod.IsStitched() and "Interface\\AddOns\\NoxUIOpenmap\\Media\\Textures\\OpenMapIconRound" or "Interface\\QuestFrame\\UI-QuestLog-BookIcon")
+			border:SetPortraitToAsset(mod.IsStitched() and ns.Media.path .. "Textures\\OpenMapIconRound" or "Interface\\QuestFrame\\UI-QuestLog-BookIcon")
 		end
 		Portrait()
 		map:HookScript("OnShow", Portrait)
@@ -1357,7 +1474,7 @@ function mod:SetupPanel(worldMap)
 	close:SetFrameLevel(menu:GetFrameLevel() + 20)
 	close:SetHitRectInsets(-4, -4, -4, -4)
 	close:SetScript("OnClick", function() SetOpen(false) end)
-	if not PadView() then tinsert(UISpecialFrames, "OpenMapMenu") end
+	if not PadView() then ns.CloseOnEscape("OpenMapMenu") end
 	menu:SetScript("OnHide", function()
 		-- (Escape, or the X: closed. The map closing hides it too, but then it opens again with the map)
 		if map:IsShown() then
@@ -1382,11 +1499,7 @@ function mod:SetupPanel(worldMap)
 	local inner = W - 2 * PAD
 	local y = -titleH - 12
 	if titleH == 0 then y = -30 end
-	local search = mod.CreateSearch and mod.CreateSearch(menu, inner - 8)
-	if search then
-		search:SetPoint("TOPLEFT", PAD + 6, y)
-		y = y - 32
-	end
+	-- (the search is on the window's title bar now, Nav.lua: always there with OpenMap's map, not one click away)
 
 	-- the actions: a tile each, with its star in the corner
 	local actions = Actions()
@@ -1410,7 +1523,11 @@ function mod:SetupPanel(worldMap)
 			RefreshTiles()
 			RefreshFavorites()
 		end)
-		t:SetScript("OnEnter", function(self) Tip(self, "ANCHOR_TOP", self.entry[1], { self.entry.tip }) end)
+		t:SetScript("OnEnter", function(self)
+			local e = self.entry
+			Tip(self, "ANCHOR_TOP", e[1], ActionTip(e),
+				e.rightTip and e.rightTip() and { e.rightTip(), 0.6, 0.6, 0.6 })
+		end)
 		t:SetScript("OnLeave", GameTooltip_Hide)
 		t.star = MakeStar(t, function() RefreshTiles() RefreshFavorites() end)
 		t.star:SetPoint("TOPRIGHT", -2, -2)
@@ -1501,15 +1618,19 @@ function mod:SetupPanel(worldMap)
 	zoomRow = SliderRow(sliders, COL, { label = L["Deepest zoom"], icon = Icon("INV_Misc_Spyglass_02"), range = mod.MAX_ZOOM,
 		get = function() return mod.db.maxZoom end, set = mod.SetMaxZoom,
 		tip = L["How far in the map zooms, in times the whole-world view (cities go half as far again). Past about 48 the art is only enlarged."] })
-	miniRow = SliderRow(sliders, COL, { label = L["Minimap detail from"], icon = Icon("Spell_Nature_FarSight"), range = mod.MINI_FROM,
-		get = function() return mod.db.minimapFrom end,
-		set = function(v) mod.db.minimapFrom = v if mod.RefreshView then mod.RefreshView() end end,
-		enabled = function() return mod.db.minimap and (mod.db.minimapMix or 0) > 0 end,
-		tip = L["How far in the minimap's detail starts to mix in: lower comes in sooner, higher later."] })
+	-- (the zoom it mixes in from, the other way round: further right, sooner; at the far right, from the whole world,
+	-- always. A player took the far right for "the most", and it was the latest. Options keeps the zoom itself)
+	local miniLo, miniHi = mod.MINI_FROM[1], mod.MINI_FROM[2]
+	miniRow = SliderRow(sliders, COL, { label = L["Minimap detail"], icon = Icon("Spell_Nature_FarSight"), range = mod.MINI_FROM,
+		get = function() return miniLo + miniHi - (mod.db.minimapFrom or 20) end,
+		set = function(v) mod.db.minimapFrom = miniLo + miniHi - v if mod.RefreshView then mod.RefreshView() end end,
+		text = function(v) return v >= miniHi and L["Always"] or ("%dx"):format(miniLo + miniHi - v) end,
+		enabled = function() return mod.db.minimap and (mod.db.minimapMix or 0) > 0 and not (TERRAIN and mod.db.terrainView) end,
+		tip = L["How soon the minimap's detail mixes in as you zoom in: further right, sooner. At the far right, Always: from the whole world, at every zoom."] })
 	opacityRow = SliderRow(sliders, COL, { label = L["Minimap opacity"], icon = Icon("Spell_Nature_FarSight"), range = { 0, 1, 0.05 },
 		get = function() return mod.db.minimapDeep end,
 		set = function(v) mod.db.minimapDeep = v if mod.RefreshView then mod.RefreshView() end end,
-		enabled = function() return mod.db.minimap and (mod.db.minimapMix or 0) > 0 end,
+		enabled = function() return mod.db.minimap and (mod.db.minimapMix or 0) > 0 and not (TERRAIN and mod.db.terrainView) end,
 		fmt = "%d%%", show = function(v) return math.floor(v * 100 + 0.5) end,
 		tip = L["The most the minimap's detail ever shows, at any zoom."] })
 	-- (Options' other sliders, through its own setters)
@@ -1694,7 +1815,7 @@ function mod:SetupPanel(worldMap)
 	grip:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
 	grip:SetScript("OnEnter", function(self)
 		Tip(self, "ANCHOR_TOP", L["Resize the OpenMap menu"],
-			{ L["Drag to change width and height. The settings scroll when needed."] })
+			{ GoldKeys(L["Drag: change its width and height. The settings scroll when needed."]) })
 	end)
 	grip:SetScript("OnLeave", GameTooltip_Hide)
 
@@ -1739,13 +1860,14 @@ end
 -- opening the map first if it's closed (a player's request: a key for Find me)
 -- (in a section of their own, each named OpenMap: ..., so the bindings' search finds them: in the AddOns
 -- section, under a header, they were hard to find)
-for key, text in pairs({ FIND = L["Find me"], PIN = L["Drop a pin"], PINS = L["Pins"], QUILL = L["Quill"],
+for key, text in pairs({ FIND = L["Find me"], SEARCH = L["Find a place"], PIN = L["Drop a pin"], PINS = L["Pins"], QUILL = L["Quill"],
 	QUESTLOG = L["Quest log"], MENU = L["The map's menu"] }) do
 	_G["BINDING_NAME_OPENMAP_" .. key] = "OpenMap: " .. text
 end
 function _G.OpenMap_Binding(id)
 	if not (mod.enabled and menu) then return end
 	if id == "menu" then mod:OpenMenu() return end
+	if id == "search" then if mod.FocusSearch then mod.FocusSearch() end return end
 	local run
 	for _, e in ipairs(Actions()) do if e.id == id then run = e.run end end
 	if not run then return end
@@ -1760,4 +1882,21 @@ function mod:RefreshPanel()
 	if menu and menu:IsShown() then Fill() end
 	LightToggle()
 	RefreshFavorites()
+end
+
+-- Find me in Follow mode: your arrow on it turned the way you face, as it is on the map (each frame
+-- while the map's open, SetupPanel: a few textures, and ShowIcon puts a picture back unturned)
+local function FindMeTurn(b, facing)
+	if b and b.entry and b.entry.id == "find" and b.icon then b.icon:SetRotation(facing) end
+end
+local findHere                   -- (Follow mode there as Find me last showed it: into a dungeon and out, it's shown again)
+function mod.TurnFindMe()
+	if not (map and map:IsShown()) then return end
+	local here = mod.FollowHere and mod.FollowHere() or false
+	if here ~= findHere then findHere = here mod:RefreshPanel() end
+	if not here then return end
+	local facing = ns.Safe.Call(GetPlayerFacing) or 0
+	if favBar and favBar.buttons then for _, b in ipairs(favBar.buttons) do FindMeTurn(b, facing) end end
+	if rail and rail.favs then for _, b in ipairs(rail.favs) do FindMeTurn(b, facing) end end
+	if tiles then for _, b in ipairs(tiles) do FindMeTurn(b, facing) end end
 end

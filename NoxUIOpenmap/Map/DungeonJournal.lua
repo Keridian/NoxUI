@@ -14,6 +14,18 @@ end
 
 function mod.HasDungeonJournal() return Journal() ~= nil end
 
+-- Its map up on the world map now (its own World Map button, or a right-click, puts it away).
+local attachedHooked
+function mod.DungeonJournalMapShown()
+	local dj = Journal()
+	if not dj or type(dj.IsWorldMapOverlayAttached) ~= "function" then return false end
+	if not attachedHooked and type(dj.RefreshWorldMapOverlay) == "function" then
+		attachedHooked = true
+		hooksecurefunc(dj, "RefreshWorldMapOverlay", function() mod:RefreshInstancePins() end)
+	end
+	return Safe.Call(dj.IsWorldMapOverlayAttached) and true or false
+end
+
 -- Journal's page names can use different punctuation ("Scarlet Monastery: Graveyard").
 function mod.DungeonJournalPage(inst, dj)
 	dj = dj or Journal()
@@ -26,6 +38,27 @@ function mod.DungeonJournalPage(inst, dj)
 			if type(entry) == "table" and not entry.previewOnly and mod.DungeonNameKey(key) == want then return key end
 		end
 	end
+end
+
+-- Read the optional Journal's display IDs without opening a page or borrowing its portraits.
+function mod.DungeonJournalBossDisplayIDs(inst)
+	local dj = Journal()
+	if not dj then return end
+	local key = mod.DungeonJournalPage(inst, dj)
+	local bosses = key and dj.DB[key].bosses
+	if type(bosses) ~= "table" then return end
+	local ids, seen = {}, {}
+	local displays = type(dj.STATIC_DISPLAY_IDS) == "table" and dj.STATIC_DISPLAY_IDS or {}
+	for _, boss in ipairs(bosses) do
+		local name = boss.name
+		if type(name) == "string" then
+			local id = boss.displayID
+			if not Safe.Finite(id) or id <= 0 then id = displays[boss.npcID or boss.portraitNpcID] end
+			ids[name] = not seen[name] and Safe.Finite(id) and id > 0 and id or nil
+			seen[name] = true
+		end
+	end
+	return ids
 end
 
 function mod.OpenDungeonJournal(inst, quests)
